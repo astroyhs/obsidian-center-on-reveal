@@ -43,6 +43,7 @@ export default class CenterOnRevealPlugin extends Plugin {
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
+		if (this.unloaded) return;
 		this.controller = new CenterOnRevealController(this.app, undefined, (filePath) =>
 			isPathExcluded(filePath, parseExcludedFolders(this.settings.excludedFolders)),
 		);
@@ -54,12 +55,14 @@ export default class CenterOnRevealPlugin extends Plugin {
 			void this.controller.start();
 		});
 
-		this.registerEvent(this.app.workspace.on('file-open', () => this.controller.revealSoon()));
+		this.registerEvent(
+			this.app.workspace.on('file-open', (file) => this.controller.revealSoon(file)),
+		);
 	}
 
 	onunload(): void {
 		this.unloaded = true;
-		this.controller.restore();
+		this.controller?.restore();
 	}
 
 	async loadSettings(): Promise<void> {

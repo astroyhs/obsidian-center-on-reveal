@@ -22,9 +22,12 @@ centering, and flash logic.
 On layout ready, the plugin finds the first `file-explorer` leaf, loads it if it is deferred, and
 calls the internal `setAutoReveal(false)` method to stop Obsidian from revealing on its own.
 
-On every `file-open` event, the plugin skips excluded files entirely. For other files it calls the
-internal `revealActiveFile()` to expand parents, waits until the active row is rendered, centers it
-inside `.nav-files-container`, and applies Obsidian's built-in `is-flashing` class.
+On each `file-open` event, the plugin cancels the previous request and skips excluded files.
+It waits for Obsidian's other listeners to finish, then checks that the workspace and file explorer
+agree on the active file before calling `revealActiveFile()` to expand its parent folders.
+
+The plugin centers and highlights the row only when its path matches the file that triggered the event.
+If you switch files or disable the plugin, any pending retries stop.
 
 ## Centering
 

@@ -1,13 +1,13 @@
-import type { App } from 'obsidian';
+import type { App, TFile } from 'obsidian';
 
 const FILE_EXPLORER = 'file-explorer';
 const FLASH_CLASS = 'is-flashing';
 const FLASH_DURATION_MS = 750;
 const MAX_FRAME_RETRIES = 10;
-const SCROLLER_SELECTOR = ".workspace-leaf-content[data-type='file-explorer'] .nav-files-container";
-const ACTIVE_ROW_SELECTOR = '.nav-file-title.is-active, .tree-item-self.is-active';
 
 type FileExplorerView = {
+	containerEl: HTMLElement;
+	activeDom: { file: TFile; selfEl: HTMLElement } | null;
 	setAutoReveal?: (value: boolean) => void;
 	revealActiveFile?: () => void;
 };
@@ -81,56 +81,75 @@ export class CenterOnRevealController {
 		private isExcluded: (filePath: string) => boolean = () => false,
 	) {}
 
-	private ready = false;
+	private state: 'loading' | 'ready' | 'stopped' = 'loading';
+	private requestId = 0;
 
 	async start(): Promise<void> {
-		await this.disableBuiltinAutoReveal();
-		this.ready = true;
-		this.revealSoon();
+		const view = await this.getExplorerView();
+		if (this.state === 'stopped') return;
+		this.state = 'ready';
+		if (view) {
+			view.setAutoReveal?.(false);
+			void this.app.workspace.requestSaveLayout();
+		}
+		this.revealSoon(this.app.workspace.getActiveFile());
 	}
 
-	revealSoon(): void {
-		if (!this.ready) return;
-		const activePath = this.app.workspace.getActiveFile()?.path;
-		if (activePath && this.isExcluded(activePath)) return;
+	revealSoon(file: TFile | null): void {
+		const request = ++this.requestId;
+		if (this.state !== 'ready' || !file || this.isExcluded(file.path)) {
+			this.flashController.clear();
+			return;
+		}
 
-		this.expandActiveFile();
-		this.centerSoon();
+		for (const leaf of this.app.workspace.getLeavesOfType(FILE_EXPLORER)) {
+			const view = leaf.view as unknown as FileExplorerView;
+			this.reveal(view, file, request);
+		}
 	}
 
-	centerSoon(): void {
-		if (this.centerAndFlash()) return;
-
+	private reveal(view: FileExplorerView, file: TFile, request: number): void {
+		let expanded = false;
 		let frames = 0;
 		const tick = () => {
-			if (this.centerAndFlash() || ++frames > MAX_FRAME_RETRIES) return;
-			window.requestAnimationFrame(tick);
+			if (request !== this.requestId || this.app.workspace.getActiveFile() !== file) return;
+
+			const item = view.activeDom;
+			if (item?.file === file) {
+				if (!expanded) {
+					view.revealActiveFile?.();
+					expanded = true;
+				}
+				const row = item.selfEl;
+				const scroller = view.containerEl.querySelector<HTMLElement>('.nav-files-container');
+				if (
+					scroller?.clientHeight &&
+					scroller.contains(row) &&
+					row.dataset.path === file.path &&
+					row.hasClass('is-active')
+				) {
+					centerRow(scroller, row);
+					this.flashController.flash(row);
+					return;
+				}
+			}
+			if (++frames <= MAX_FRAME_RETRIES) window.requestAnimationFrame(tick);
 		};
-		window.requestAnimationFrame(tick);
+		// File Explorer may update its active row after our file-open listener runs.
+		queueMicrotask(tick);
 	}
 
 	restore(): void {
+		const ready = this.state === 'ready';
+		this.state = 'stopped';
+		this.requestId++;
 		this.flashController.clear();
-		void this.getExplorerView().then((view) => {
-			view?.setAutoReveal?.(true);
-			void this.app.workspace.requestSaveLayout();
-		});
-	}
+		if (!ready) return;
 
-	private async disableBuiltinAutoReveal(): Promise<void> {
-		const view = await this.getExplorerView();
-		if (!view) return;
-		view.setAutoReveal?.(false);
+		const leaf = this.app.workspace.getLeavesOfType(FILE_EXPLORER)[0];
+		const view = leaf?.view as unknown as FileExplorerView | undefined;
+		view?.setAutoReveal?.(true);
 		void this.app.workspace.requestSaveLayout();
-	}
-
-	private expandActiveFile(): void {
-		const activeFile = this.app.workspace.getActiveFile();
-		if (!activeFile) return;
-		this.app.workspace.getLeavesOfType(FILE_EXPLORER).forEach((leaf) => {
-			const view = leaf.view as unknown as FileExplorerView;
-			view.revealActiveFile?.();
-		});
 	}
 
 	private async getExplorerView(): Promise<FileExplorerView | null> {
@@ -146,25 +165,6 @@ export class CenterOnRevealController {
 			return null;
 		}
 		return view;
-	}
-
-	private centerAndFlash(): boolean {
-		const activePath = this.app.workspace.getActiveFile()?.path;
-		if (activePath && this.isExcluded(activePath)) return true;
-
-		const scroller = this.getExplorerScroller();
-		if (!scroller || scroller.clientHeight === 0) return false;
-
-		const row = scroller.querySelector<HTMLElement>(ACTIVE_ROW_SELECTOR);
-		if (!row) return false;
-
-		centerRow(scroller, row);
-		this.flashController.flash(row);
-		return true;
-	}
-
-	private getExplorerScroller(): HTMLElement | null {
-		return activeDocument.querySelector<HTMLElement>(SCROLLER_SELECTOR);
 	}
 }
 
